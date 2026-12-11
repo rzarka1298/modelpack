@@ -1,0 +1,4 @@
+/target/
+/.modelpack/
+/.demo/
+__pycache__/

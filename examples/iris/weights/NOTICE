@@ -1,0 +1,7 @@
+Iris centroid model derived from R. A. Fisher (1936), Iris [Dataset],
+UCI Machine Learning Repository. https://doi.org/10.24432/C56C76
+The dataset is licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+The model uses class-wise feature means computed from scikit-learn's copy
+of the Iris dataset. The v3 example uses every second row in each class.

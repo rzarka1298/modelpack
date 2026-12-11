@@ -1,0 +1,13 @@
+platform = "linux/arm64"
+base = "@BASE@"
+command = ["/bin/iris", "/weights/model.json", "/service/response.tmpl"]
+
+[[components]]
+name = "weights"
+source = "weights"
+dest = "/weights"
+
+[[components]]
+name = "service"
+source = "service"
+dest = "/service"
