@@ -2,6 +2,31 @@
 
 Modelpack is a Rust command-line tool for previewing and publishing container releases. If a classifier changes how it formats a prediction, a reviewer can see that the response code changed, verify that the model weights stayed identical, and see how many bytes the destination registry needs. In the included demo, Modelpack predicted a 161-byte layer upload for that edit. The live registry received exactly 161 layer bytes.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    spec["modelpack.toml<br/>Pinned base, component paths, startup command"]
+    base["Base image<br/>Runtime layers and config"]
+    source["Component directories<br/>Model weights and response code"]
+
+    spec --> build["modelpack build"]
+    base --> build
+    source -->|"Pack one layer per component"| build
+    build --> cache[("Local release cache<br/>Manifest, config and layers by digest")]
+
+    cache --> plan["modelpack plan"]
+    baseline["Previous image manifest"] --> plan
+    registry[("Local OCI registry")] -->|"Blob availability"| plan
+    plan --> report["Review report<br/>Changed components and missing bytes"]
+
+    cache -->|"Load reviewed digest"| push["modelpack push"]
+    push -->|"Recheck blobs, upload missing ones,<br/>then publish manifest"| registry
+    registry -->|"Pull by digest"| docker["Docker runs the classifier"]
+```
+
+The release digest connects review to publication. Both commands read the same saved image, so editing a source file after `build` cannot change what `push` publishes for that digest.
+
 ## How a release works
 
 1. **Build.** A TOML file names the components and pins the base image. Modelpack packs each directory into a repeatable layer, assembles a standard OCI container image, and saves it locally. The release digest is a fingerprint of that exact image.
