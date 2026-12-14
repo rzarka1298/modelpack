@@ -17,6 +17,7 @@ flowchart TD
 
     cache --> plan["modelpack plan"]
     baseline["Previous image manifest"] --> plan
+    deployment["Kubernetes Deployment<br/>Desired container image"] -.->|"Optional baseline by digest"| baseline
     registry[("Local OCI registry")] -->|"Blob availability"| plan
     plan --> report["Review report<br/>Changed components and missing bytes"]
 
@@ -67,6 +68,28 @@ A baseline can also be a tagged or digest-pinned registry image. A component can
 Each release has an OCI layout at `CACHE/releases/<manifest hex>/`. Build retains the base layers, config and component blobs. Pushing by digest is independent of the source tree. A filesystem destination uses `oci:/path/to/repository:tag`; the HTTP transport supports unauthenticated loopback registries. Build accepts single-platform OCI manifests with gzip or uncompressed base layers. Modelpack appends the component layers and DiffIDs in declaration order, preserves the base runtime config, and replaces the startup command.
 
 Component archives use sorted UTF-8 paths, preserved permission bits, zero timestamps and numeric ownership, POSIX ustar headers, and gzip level 6. The cache key incorporates the uncompressed tar digest and packing profile. Modelpack spools the tar to disk, verifies the cached blob on a hit, and streams compression on a miss. Package regular files and directories under distinct, non-overlapping destinations. Symlinks, devices, whiteout names, and paths or file sizes outside ustar limits produce an error.
+
+## Plan against a Kubernetes Deployment
+
+Use a Deployment when you want to compare a candidate with the image that Kubernetes is configured to run. Supply the context, namespace, Deployment, and regular container explicitly. In this example, `RUN` is the registry demo's artifact directory, `V2` is its candidate digest, `CONTEXT` selects the cluster, and `DEST` is the destination tag.
+
+```sh
+./target/release/modelpack --cache "$RUN/cache" plan "$V2" \
+  --context "$CONTEXT" --namespace modelpack --deployment iris --container classifier \
+  --tag "$DEST"
+```
+
+Modelpack calls `kubectl get deployment.apps/iris` using your kubeconfig. The workload permission it needs is `get` on that named Deployment. The selected container's image must include a SHA-256 digest in a supported loopback registry. A tag-only image produces an error. The JSON report identifies the selected workload in `baseline_source` and labels its pod template as **desired state**. During a rollout, individual pods may still run the previous image. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+
+To reproduce the rollout locally, complete the registry demo above, keep the Compose registry running, and install `kind` and `kubectl`. Pass the artifact directory to the demo script.
+
+```sh
+python3.12 scripts/kubernetes_demo.py "$RUN"
+```
+
+The script creates a disposable single-node Linux ARM64 kind cluster with its own kubeconfig. It deploys v1, runs the plan with a read-only service account, and uses separate admin credentials for `kubectl set image`. After each rollout it checks the ready pod's image ID and executes the packaged classifier. The demo uses a BusyBox init container to supply a sleep command because the classifier normally exits after one prediction.
+
+In the verified run, v1 returned `setosa`. Planning v2 reported a changed response layer, identical runtime and weights, and **zero missing layer bytes** because v2 had already been published to that repository. The v2 pod returned `{"prediction":"setosa"}` for the same input. Registry upload estimates describe the destination repository. Each Kubernetes node has its own pull cache. The script saves the plan and observed predictions to `$RUN/kubernetes-results.json` and removes its cluster. [kind local registry setup](https://kind.sigs.k8s.io/docs/user/local-registry/)
 
 ## Verification without Docker
 

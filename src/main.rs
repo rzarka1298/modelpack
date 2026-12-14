@@ -1,4 +1,5 @@
 mod image;
+mod kubernetes;
 mod pack;
 mod registry;
 mod release;
@@ -27,8 +28,11 @@ enum Action {
     /// Compare image contents and estimate missing bytes at the destination
     Plan {
         release: String,
-        #[arg(long)]
-        against: String,
+        /// Previous image reference or local release digest
+        #[arg(long, required_unless_present = "deployment")]
+        against: Option<String>,
+        #[command(flatten)]
+        kubernetes: Option<kubernetes::Target>,
         #[arg(long)]
         tag: String,
     },
@@ -48,12 +52,15 @@ fn run() -> Result<()> {
         Action::Plan {
             release,
             against,
+            kubernetes,
             tag,
         } => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&release::plan(&cache, &release, &against, &tag)?)?
-            );
+            let report = match (against, kubernetes) {
+                (Some(image), None) => release::plan(&cache, &release, &image, &tag)?,
+                (None, Some(target)) => target.plan(&cache, &release, &tag)?,
+                _ => return Err("choose one image or Kubernetes Deployment baseline".into()),
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Action::Push { release, tag } => {
             println!(
@@ -69,5 +76,41 @@ fn main() {
     if let Err(err) = run() {
         eprintln!("modelpack: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_accepts_exactly_one_complete_baseline() {
+        let base = ["modelpack", "plan", "release", "--tag", "localhost/demo:v2"];
+        let workload = [
+            "--context",
+            "local",
+            "--namespace",
+            "demo",
+            "--deployment",
+            "iris",
+            "--container",
+            "classifier",
+        ];
+        let parse = |flags: &[&str]| Cli::try_parse_from(base.iter().chain(flags.iter())).is_ok();
+        assert!(parse(&["--against", "localhost/demo:v1"]));
+        assert!(parse(&workload));
+        assert!(!parse(&[]));
+        for omitted in 0..4 {
+            let partial: Vec<_> = workload
+                .chunks_exact(2)
+                .enumerate()
+                .filter(|(i, _)| *i != omitted)
+                .flat_map(|(_, pair)| pair.iter().copied())
+                .collect();
+            assert!(!parse(&partial));
+        }
+        assert!(!parse(
+            &[workload.as_slice(), &["--against", "localhost/demo:v1"]].concat()
+        ));
     }
 }

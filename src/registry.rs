@@ -63,6 +63,16 @@ impl Reference {
             {
                 return Err("only loopback registries are supported".into());
             }
+            // A digest pins the content even when an image reference also carries a tag.
+            let repo = if selector.starts_with("sha256:") {
+                match repo.rsplit_once(':') {
+                    Some((path, tag)) if valid_tag(tag) => path,
+                    Some(_) => return Err("invalid tag in pinned image reference".into()),
+                    None => repo,
+                }
+            } else {
+                repo
+            };
             if repo.split('/').any(|p| {
                 p.is_empty()
                     || !p.as_bytes()[0].is_ascii_alphanumeric()
@@ -365,6 +375,18 @@ fn request(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn tag_plus_digest_selects_manifest_by_digest_in_original_repository() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let r = Reference::parse(&format!("127.0.0.1:5500/demo/iris:v1@{id}")).unwrap();
+        let Transport::Http(base) = r.transport else {
+            panic!("expected registry");
+        };
+        assert_eq!(base.as_str(), "http://127.0.0.1:5500/v2/demo/iris/");
+        assert_eq!(r.selector, id);
+        assert!(Reference::parse(&format!("localhost/repo:-@{id}")).is_err());
+    }
 
     #[test]
     fn requires_explicit_local_references() {
